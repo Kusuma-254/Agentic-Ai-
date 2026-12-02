@@ -26,17 +26,29 @@ When finished, provide a useful summary of what you did and the result.
 
 class AutonomousAgent:
     def __init__(self, model=None, max_steps=8):
-        self.client = OpenAI()
-        self.model = model or os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+        self.client = OpenAI(
+            base_url=os.getenv(
+                "OLLAMA_URL",
+                "http://localhost:11434/v1"
+            ),
+            api_key="ollama"
+        )
+
+        self.model = model or os.getenv(
+            "OLLAMA_MODEL",
+            "qwen2.5:3b"
+        )
         self.max_steps = max_steps
 
     def run(self, goal, progress_callback=None):
         if not goal or not goal.strip():
             raise ValueError("Please enter a goal.")
+
         messages = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": goal.strip()},
         ]
+
         trace = []
 
         for step in range(1, self.max_steps + 1):
@@ -47,7 +59,9 @@ class AutonomousAgent:
                 tool_choice="auto",
                 temperature=0.2,
             )
+
             message = response.choices[0].message
+
             assistant_message = {
                 "role": "assistant",
                 "content": message.content or ""
@@ -65,29 +79,46 @@ class AutonomousAgent:
                     }
                     for call in message.tool_calls
                 ]
+
             messages.append(assistant_message)
 
             if not message.tool_calls:
-                final_text = message.content or "The agent stopped without producing a final response."
-                return {"final": final_text, "trace": trace, "steps": step}
+                return {
+                    "final": message.content or
+                    "The agent stopped without producing a final response.",
+                    "trace": trace,
+                    "steps": step
+                }
 
             for call in message.tool_calls:
                 name = call.function.name
+
                 try:
-                    arguments = json.loads(call.function.arguments or "{}")
+                    arguments = json.loads(
+                        call.function.arguments or "{}"
+                    )
+
                     result = run_tool(name, arguments)
-                    tool_result = json.dumps(result, ensure_ascii=False)
+                    tool_result = json.dumps(
+                        result, ensure_ascii=False
+                    )
+
                     trace.append({
                         "step": step,
                         "tool": name,
                         "arguments": arguments,
                         "result": result,
-                        "time": datetime.now().isoformat(timespec="seconds")
+                        "time": datetime.now().isoformat(
+                            timespec="seconds"
+                        )
                     })
+
                 except Exception as exc:
                     tool_result = json.dumps({"error": str(exc)})
+
                     trace.append({
-                        "step": step, "tool": name,
+                        "step": step,
+                        "tool": name,
                         "arguments": call.function.arguments,
                         "result": {"error": str(exc)}
                     })
@@ -103,15 +134,21 @@ class AutonomousAgent:
 
         messages.append({
             "role": "user",
-            "content": "You have reached the execution step limit. Summarize verified progress, explain what remains, and do not claim unfinished work is complete."
+            "content": (
+                "You have reached the execution step limit. "
+                "Summarize verified progress and explain what remains."
+            )
         })
+
         final_response = self.client.chat.completions.create(
             model=self.model,
             messages=messages,
             temperature=0.2
         )
+
         return {
-            "final": final_response.choices[0].message.content or "Execution limit reached.",
+            "final": final_response.choices[0].message.content
+                     or "Execution limit reached.",
             "trace": trace,
             "steps": self.max_steps
         }
